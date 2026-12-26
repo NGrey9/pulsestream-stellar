@@ -74,19 +74,20 @@ export function computeStreamCancel(rawParams) {
 
 /** Mirrors Rust `execute_split` exact 10,000 BPS validation & zero-dust stroop conservation. */
 export function computeAtomicBpsSplit(totalStroops, recipients) {
-  const rawTotal = Number(totalStroops);
-  const total = Number.isFinite(rawTotal) ? Math.round(rawTotal) : 0;
-  if (total <= 0) return { ok: false, error: 'Total amount must be positive' };
+  if (typeof totalStroops !== 'number' || !Number.isSafeInteger(totalStroops) || totalStroops <= 0) {
+    return { ok: false, error: 'Total amount must be a positive integer (stroops)' };
+  }
+  const total = totalStroops;
   if (!Array.isArray(recipients) || recipients.length === 0 || recipients.length > 8) {
     return { ok: false, error: 'Recipients must be between 1 and 8' };
   }
   let bpsSum = 0;
   for (const r of recipients) {
-    const rawBps = Number(r?.bps);
-    if (!Number.isFinite(rawBps)) return { ok: false, error: 'Every recipient BPS must be a finite integer' };
-    const b = Math.round(rawBps);
-    if (b <= 0) return { ok: false, error: 'Every recipient BPS must be > 0' };
-    bpsSum += b;
+    const rawBps = r?.bps;
+    if (typeof rawBps !== 'number' || !Number.isSafeInteger(rawBps) || rawBps <= 0) {
+      return { ok: false, error: 'Every recipient BPS must be a positive integer' };
+    }
+    bpsSum += rawBps;
   }
   if (bpsSum !== MAX_BPS) {
     return { ok: false, error: `BPS sum must equal 10,000 (got ${bpsSum})` };

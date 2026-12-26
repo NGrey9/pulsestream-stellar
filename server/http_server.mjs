@@ -52,6 +52,8 @@ export function validateStellarRpcUrl(rawUrl = 'https://soroban-testnet.stellar.
   if (parsed.protocol !== 'https:') throw new Error('Stellar RPC must use https:');
   if (parsed.username || parsed.password) throw new Error('Stellar RPC URL cannot embed credentials');
   if (parsed.port && parsed.port !== '443') throw new Error('Stellar RPC must use standard HTTPS port 443');
+  if (parsed.search || parsed.hash) throw new Error('Stellar RPC URL cannot include query or hash fragments');
+  if (parsed.pathname && parsed.pathname !== '/') throw new Error('Stellar RPC URL must point to root path');
   if (!ALLOWED_RPC_HOSTS.has(parsed.hostname.toLowerCase())) {
     throw new Error(`Host "${parsed.hostname}" is not an allowlisted Stellar Testnet RPC`);
   }
@@ -257,17 +259,45 @@ export function createAppServer({
           }
           return sendJson(res, code, { error: err.message });
         }
-        if (typeof body.totalStroops !== 'number' || !Number.isFinite(body.totalStroops) || body.totalStroops <= 0) {
-          return sendJson(res, 400, { error: 'totalStroops must be a positive number' });
+        if (typeof body.totalStroops !== 'number' || !Number.isSafeInteger(body.totalStroops) || body.totalStroops <= 0) {
+          return sendJson(res, 400, { error: 'totalStroops must be a positive integer' });
         }
-        if (
-          typeof body.startSec === 'number' &&
-          typeof body.endSec === 'number' &&
-          body.endSec <= body.startSec
-        ) {
+        const withdrawn = body.withdrawnStroops === undefined ? 0 : body.withdrawnStroops;
+        if (typeof withdrawn !== 'number' || !Number.isSafeInteger(withdrawn) || withdrawn < 0 || withdrawn > body.totalStroops) {
+          return sendJson(res, 400, { error: 'withdrawnStroops must be an integer between 0 and totalStroops' });
+        }
+        const startSec = body.startSec === undefined ? 0 : body.startSec;
+        const endSec = body.endSec === undefined ? startSec + 1 : body.endSec;
+        const cliffSec = body.cliffSec === undefined ? startSec : body.cliffSec;
+        const nowSec = body.nowSec === undefined ? startSec : body.nowSec;
+        for (const [k, v] of [
+          ['startSec', startSec],
+          ['cliffSec', cliffSec],
+          ['endSec', endSec],
+          ['nowSec', nowSec],
+        ]) {
+          if (typeof v !== 'number' || !Number.isFinite(v)) {
+            return sendJson(res, 400, { error: `${k} must be a finite number` });
+          }
+        }
+        if (endSec <= startSec) {
           return sendJson(res, 400, { error: 'endSec must be greater than startSec' });
         }
-        return sendJson(res, 200, { ok: true, state: computeLinearVesting(body) });
+        if (cliffSec < startSec || cliffSec > endSec) {
+          return sendJson(res, 400, { error: 'cliffSec must satisfy startSec <= cliffSec <= endSec' });
+        }
+        const computed = computeLinearVesting({
+          totalStroops: body.totalStroops,
+          withdrawnStroops: withdrawn,
+          startSec,
+          cliffSec,
+          endSec,
+          nowSec,
+        });
+        if (!computed.conservationOk) {
+          return sendJson(res, 400, { error: 'withdrawnStroops cannot exceed vested balance at nowSec' });
+        }
+        return sendJson(res, 200, { ok: true, state: computed });
       }
 
       if (pathname.startsWith('/api/')) return sendJson(res, 404, { error: 'Unknown API route' });

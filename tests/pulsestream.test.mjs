@@ -88,11 +88,15 @@ test('2. Atomic 10,000-BPS split zero-dust conservation & validation rejections'
   ]);
   assert.equal(badSum.ok, false);
 
-  // Reject >8 recipients or zero BPS
+  // Reject >8 recipients, zero BPS, or fractional BPS/totalStroops
   const tooMany = computeAtomicBpsSplit(100_000, Array.from({ length: 9 }, () => ({ bps: 1000 })));
   assert.equal(tooMany.ok, false);
   const zeroBps = computeAtomicBpsSplit(100_000, [{ bps: 10000 }, { bps: 0 }]);
   assert.equal(zeroBps.ok, false);
+  const floatBps = computeAtomicBpsSplit(10_000, [{ bps: 5000.4 }, { bps: 4999.6 }]);
+  assert.equal(floatBps.ok, false);
+  const floatTotal = computeAtomicBpsSplit(10_000.4, [{ bps: 10000 }]);
+  assert.equal(floatTotal.ok, false);
 });
 
 test('3. Milestone escrow arbiter dispute resolution conservation', () => {
@@ -138,6 +142,8 @@ test('5. SSRF RPC allowlist & static traversal guard', () => {
   assert.throws(() => validateStellarRpcUrl('https://127.0.0.1:8080'));
   assert.throws(() => validateStellarRpcUrl('https://user:pass@soroban-testnet.stellar.org'));
   assert.throws(() => validateStellarRpcUrl('https://soroban-testnet.stellar.org:8443'));
+  assert.throws(() => validateStellarRpcUrl('https://soroban-testnet.stellar.org/?evil=1#x'));
+  assert.throws(() => validateStellarRpcUrl('https://soroban-testnet.stellar.org/unexpected'));
 
   const pub = path.join(ROOT, 'public');
   assert.ok(resolveStaticFile(pub, '/index.html'));
@@ -208,7 +214,7 @@ test('6. Hardened HTTP server security: headers, 415/403 CSRF, 400/413, // -> 40
     assert.equal(r403b.status, 403);
     await r403b.text();
 
-    // POST 400 malformed JSON & invalid stream params
+    // POST 400 malformed JSON, cliffSec > endSec, withdrawnStroops > totalStroops, fractional totalStroops
     const r400 = await fetch(`${base}/api/simulate/stream`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -216,6 +222,30 @@ test('6. Hardened HTTP server security: headers, 415/403 CSRF, 400/413, // -> 40
     });
     assert.equal(r400.status, 400);
     await r400.text();
+
+    const rBadCliff = await fetch(`${base}/api/simulate/stream`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ totalStroops: 1000, startSec: 0, cliffSec: 999, endSec: 100, nowSec: 50 }),
+    });
+    assert.equal(rBadCliff.status, 400);
+    await rBadCliff.text();
+
+    const rBadWithdrawn = await fetch(`${base}/api/simulate/stream`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ totalStroops: 1000, withdrawnStroops: 5000, startSec: 0, cliffSec: 0, endSec: 100, nowSec: 50 }),
+    });
+    assert.equal(rBadWithdrawn.status, 400);
+    await rBadWithdrawn.text();
+
+    const rFloatSplit = await fetch(`${base}/api/simulate/split`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ totalStroops: 10000.4, recipients: [{ bps: 5000.4 }, { bps: 4999.6 }] }),
+    });
+    assert.equal(rFloatSplit.status, 400);
+    await rFloatSplit.text();
 
     // POST 413 oversized payload
     const r413 = await fetch(`${base}/api/simulate/split`, {

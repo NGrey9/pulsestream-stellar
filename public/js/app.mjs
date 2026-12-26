@@ -131,6 +131,20 @@ function svgEl(tag, attrs = {}) {
 }
 
 /* ---------------- STREAMING PAYROLL ---------------- */
+function minTimeForWithdrawn(s) {
+  if (!s.withdrawnStroops || s.withdrawnStroops <= 0) return s.startSec;
+  if (s.withdrawnStroops >= s.totalStroops) return s.endSec;
+  const span = s.endSec - s.startSec;
+  let t = Math.max(s.cliffSec, s.startSec + Math.ceil((s.withdrawnStroops * span) / s.totalStroops));
+  t = Math.min(s.endSec, t);
+  while (t < s.endSec) {
+    const check = computeLinearVesting({ ...s, nowSec: t });
+    if (check.vestedStroops >= s.withdrawnStroops) break;
+    t += 1;
+  }
+  return t;
+}
+
 function stopTicker() {
   if (state.stream.ticker) {
     clearInterval(state.stream.ticker);
@@ -203,15 +217,15 @@ function renderVestingSvg(st) {
     svg.appendChild(svgEl('line', { x1: padL, y1: padT + plotH, x2: xNow, y2: padT + plotH, stroke: '#f59e0b', 'stroke-width': 2.6 }));
   }
 
-  // Withdrawn band (emerald fill up to withdrawn height)
-  if (st.withdrawnStroops > 0) {
+  // Withdrawn band (emerald fill strictly post-cliff and capped under the linear accrual trajectory)
+  if (st.withdrawnStroops > 0 && effNow >= cliffSec) {
     const yWith = yFor(st.withdrawnStroops);
-    const xWith = xFor(startSec + ((endSec - startSec) * st.withdrawnStroops) / totalStroops);
-    const wEnd = Math.min(xNow, Math.max(xCliff, xWith));
-    if (wEnd > padL) {
-      svg.appendChild(svgEl('rect', { x: padL, y: yWith, width: Math.max(0, xNow - padL), height: padT + plotH - yWith, fill: 'url(#grad-em)' }));
-      svg.appendChild(svgEl('line', { x1: padL, y1: yWith, x2: xNow, y2: yWith, stroke: '#34d399', 'stroke-width': 1.5, 'stroke-dasharray': '3 3' }));
-    }
+    const xWithRaw = xFor(startSec + ((endSec - startSec) * st.withdrawnStroops) / totalStroops);
+    const xWith = Math.min(xNow, Math.max(xCliff, xWithRaw));
+    const yStartCliff = Math.max(yWith, yCliffVal);
+    const withdrawnD = `M ${xCliff} ${padT + plotH} L ${xCliff} ${yStartCliff} L ${xWith} ${yWith} L ${xNow} ${yWith} L ${xNow} ${padT + plotH} Z`;
+    svg.appendChild(svgEl('path', { d: withdrawnD, fill: 'url(#grad-em)' }));
+    svg.appendChild(svgEl('line', { x1: xCliff, y1: yWith, x2: xNow, y2: yWith, stroke: '#34d399', 'stroke-width': 1.5, 'stroke-dasharray': '3 3' }));
   }
 
   // Live playhead crosshair & orb
@@ -248,6 +262,10 @@ function renderVestingSvg(st) {
 
 function renderStream() {
   const s = state.stream;
+  const minT = minTimeForWithdrawn(s);
+  if (!s.cancelled && s.nowSec < minT) {
+    s.nowSec = minT;
+  }
   const effNow = s.cancelled && s.cancelledAt !== null ? s.cancelledAt : s.nowSec;
   const st = computeLinearVesting({
     totalStroops: s.totalStroops,
@@ -266,8 +284,11 @@ function renderStream() {
     nowSec: effNow,
   });
 
-  $('#stream-slider').value = String(effNow);
-  $('#stream-slider').disabled = s.cancelled;
+  const slider = $('#stream-slider');
+  slider.min = String(minT);
+  slider.max = String(s.endSec);
+  slider.value = String(effNow);
+  slider.disabled = s.cancelled;
   $('#stream-time-label').textContent = `t = ${effNow}s / ${s.endSec}s (${st.progressPct.toFixed(1)}%)`;
 
   const cliffBadge = $('#stream-cliff-badge');
@@ -408,14 +429,15 @@ function renderEscrow() {
 }
 
 /* ---------------- ATOMIC BPS SPLIT ---------------- */
-function renderSplit() {
+let splitRowRefs = [];
+
+function updateSplitMetrics() {
   const sp = state.split;
-  $('#split-total-input').value = String(sp.totalStroops);
   $('#split-xlm-readout').textContent = `= ${fmtXlm(sp.totalStroops)}`;
   $('#btn-split-add').disabled = sp.recipients.length >= 8;
 
   const res = computeAtomicBpsSplit(sp.totalStroops, sp.recipients);
-  const bpsSum = sp.recipients.reduce((a, r) => a + (Math.round(Number(r.bps)) || 0), 0);
+  const bpsSum = sp.recipients.reduce((a, r) => a + (Number.isSafeInteger(r.bps) ? r.bps : 0), 0);
 
   // Visual bar
   const bar = $('#split-visual-bar');
@@ -429,50 +451,14 @@ function renderSplit() {
     bar.appendChild(seg);
   });
 
-  // Table
-  const tbody = $('#split-tbody');
-  clearEl(tbody);
+  // Update computed numeric cells in place (preserves focus inside active BPS/name inputs)
   sp.recipients.forEach((r, idx) => {
-    const tr = el('tr');
-    const tdName = el('td');
-    const sw = el('span', { class: 'swatch' });
-    sw.style.background = SPLIT_COLORS[idx % SPLIT_COLORS.length];
-    const inpName = el('input', { type: 'text', class: 'name-input', value: r.label, 'aria-label': `Recipient ${idx + 1} label` });
-    inpName.addEventListener('change', (e) => {
-      r.label = e.target.value.trim() || `Recipient ${idx + 1}`;
-      renderSplit();
-    });
-    const wrap = el('div', { style: 'display:flex;align-items:center;' });
-    wrap.appendChild(sw);
-    wrap.appendChild(inpName);
-    tdName.appendChild(wrap);
-    tr.appendChild(tdName);
-
-    const tdBps = el('td');
-    const inpBps = el('input', { type: 'number', min: '1', max: '10000', step: '50', class: 'bps-input mono', value: String(r.bps), 'aria-label': `Recipient ${idx + 1} BPS` });
-    inpBps.addEventListener('input', (e) => {
-      r.bps = Math.max(0, Math.round(Number(e.target.value) || 0));
-      renderSplit();
-    });
-    tdBps.appendChild(inpBps);
-    tr.appendChild(tdBps);
-
+    const ref = splitRowRefs[idx];
+    if (!ref) return;
     const payout = res.ok ? res.payouts[idx] : null;
-    tr.appendChild(el('td', { class: 'mono' }, `${((Number(r.bps) || 0) / 100).toFixed(2)}%`));
-    tr.appendChild(el('td', { class: 'mono accent-gold' }, payout ? `${payout.xlm.toFixed(4)} XLM` : '—'));
-    tr.appendChild(el('td', { class: 'mono' }, payout ? fmtInt(payout.stroops) : '—'));
-
-    const tdDel = el('td');
-    if (sp.recipients.length > 1) {
-      const del = el('button', { class: 'btn-del', title: 'Remove recipient' }, '×');
-      del.addEventListener('click', () => {
-        sp.recipients.splice(idx, 1);
-        renderSplit();
-      });
-      tdDel.appendChild(del);
-    }
-    tr.appendChild(tdDel);
-    tbody.appendChild(tr);
+    ref.tdPct.textContent = `${((Number(r.bps) || 0) / 100).toFixed(2)}%`;
+    ref.tdXlm.textContent = payout ? `${payout.xlm.toFixed(4)} XLM` : '—';
+    ref.tdStroops.textContent = payout ? fmtInt(payout.stroops) : '—';
   });
 
   const validPill = $('#split-valid-pill');
@@ -490,6 +476,63 @@ function renderSplit() {
     $('#sp-audit-msg').textContent = `Contract guard blocks execution: ${res.error} -> Error(Contract, #10 InvalidBpsSum). Click Auto-Balance 10,000.`;
     $('#sp-formula-line').textContent = `Soroban Guard: bps_sum (${fmtInt(bpsSum)}) !== 10,000 -> REVERT`;
   }
+}
+
+function renderSplit() {
+  const sp = state.split;
+  $('#split-total-input').value = String(sp.totalStroops);
+  const tbody = $('#split-tbody');
+  clearEl(tbody);
+  splitRowRefs = [];
+
+  sp.recipients.forEach((r, idx) => {
+    const tr = el('tr');
+    const tdName = el('td');
+    const sw = el('span', { class: 'swatch' });
+    sw.style.background = SPLIT_COLORS[idx % SPLIT_COLORS.length];
+    const inpName = el('input', { type: 'text', class: 'name-input', value: r.label, 'aria-label': `Recipient ${idx + 1} label` });
+    inpName.addEventListener('input', (e) => {
+      r.label = e.target.value.trim() || `Recipient ${idx + 1}`;
+      updateSplitMetrics();
+    });
+    const wrap = el('div', { style: 'display:flex;align-items:center;' });
+    wrap.appendChild(sw);
+    wrap.appendChild(inpName);
+    tdName.appendChild(wrap);
+    tr.appendChild(tdName);
+
+    const tdBps = el('td');
+    const inpBps = el('input', { type: 'number', min: '1', max: '10000', step: '50', class: 'bps-input mono', value: String(r.bps), 'aria-label': `Recipient ${idx + 1} BPS` });
+    inpBps.addEventListener('input', (e) => {
+      const parsed = Number(e.target.value);
+      r.bps = Number.isInteger(parsed) && parsed >= 0 ? parsed : 0;
+      updateSplitMetrics();
+    });
+    tdBps.appendChild(inpBps);
+    tr.appendChild(tdBps);
+
+    const tdPct = el('td', { class: 'mono' }, '—');
+    const tdXlm = el('td', { class: 'mono accent-gold' }, '—');
+    const tdStroops = el('td', { class: 'mono' }, '—');
+    tr.appendChild(tdPct);
+    tr.appendChild(tdXlm);
+    tr.appendChild(tdStroops);
+
+    const tdDel = el('td');
+    if (sp.recipients.length > 1) {
+      const del = el('button', { class: 'btn-del', title: 'Remove recipient' }, '×');
+      del.addEventListener('click', () => {
+        sp.recipients.splice(idx, 1);
+        renderSplit();
+      });
+      tdDel.appendChild(del);
+    }
+    tr.appendChild(tdDel);
+    tbody.appendChild(tr);
+    splitRowRefs.push({ tdPct, tdXlm, tdStroops });
+  });
+
+  updateSplitMetrics();
 }
 
 /* ---------------- ON-CHAIN PROOFS ---------------- */
@@ -516,7 +559,7 @@ function renderProofData(proof) {
   $('#ftr-contract').textContent = shortId(proof.contractId, 8, 6);
   $('#kpi-wasm').textContent = `${fmtInt(proof.wasmBytes)} B · Proto 23`;
   $('#kpi-txs').textContent = `${proof.transactions.length} TXs + ${proof.simulations.length}`;
-  $('#kpi-sims').textContent = 'Confirmed + RPC Guards';
+  $('#kpi-sims').textContent = 'TXs + RPC Guards';
   $('#kpi-volume').textContent = `${Number(proof.onChainStats?.totalVolumeXlm || 0).toFixed(4)} XLM`;
   $('#kpi-counts').textContent = `${proof.onChainStats?.streamsCreated || 0}S · ${proof.onChainStats?.escrowsCreated || 0}E · ${proof.onChainStats?.splitsExecuted || 0} Split`;
   $('#btn-explorer-contract').href = proof.contractExplorerUrl || 'https://stellar.expert/explorer/testnet';
@@ -602,7 +645,8 @@ async function pingStellarRpc() {
     const j = await r.json();
     const ms = Math.round(performance.now() - t0);
     if (j?.result?.status === 'healthy') {
-      out.textContent = `HEALTHY · latestLedger=${j.result.latestLedger} · protocol=${j.result.ledgerRetentionWindow ? 'v23' : 'live'} (${ms}ms)`;
+      const retention = j.result.ledgerRetentionWindow ?? 'n/a';
+      out.textContent = `HEALTHY · latestLedger=${j.result.latestLedger} · retention=${retention} ledgers (${ms}ms)`;
     } else {
       out.textContent = `RPC responded (${ms}ms): ${JSON.stringify(j?.result || j)}`;
     }
@@ -638,7 +682,8 @@ function wireEvents() {
 
   $('#stream-slider').addEventListener('input', (e) => {
     if (state.stream.cancelled) return;
-    state.stream.nowSec = Number(e.target.value);
+    const minT = minTimeForWithdrawn(state.stream);
+    state.stream.nowSec = Math.max(minT, Number(e.target.value));
     renderStream();
   });
 
@@ -729,8 +774,9 @@ function wireEvents() {
   });
 
   $('#split-total-input').addEventListener('input', (e) => {
-    state.split.totalStroops = Math.max(1, Math.round(Number(e.target.value) || 1));
-    renderSplit();
+    const parsed = Number(e.target.value);
+    state.split.totalStroops = Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 0;
+    updateSplitMetrics();
   });
 
   $('#btn-split-add').addEventListener('click', () => {

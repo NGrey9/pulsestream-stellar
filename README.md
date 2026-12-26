@@ -70,7 +70,7 @@ npm test
 
 # 4. Launch interactive Stellar settlement console locally
 npm start
-# Open http://127.0.0.1:4190
+# Open http://127.0.0.1:4396
 
 # 5. (Optional) Execute your own fresh live Stellar Testnet deployment ($0.00 via Friendbot)
 npm run deploy:testnet
@@ -83,6 +83,7 @@ npm run deploy:testnet
 - **Zero Secrets Stored or Committed:** `deploy-testnet.mjs` generates ephemeral in-memory keys and actively scans output JSON against `S[A-Z2-7]{55}` before writing.
 - **Hardened HTTP Server (`server/http_server.mjs`):** Exact `application/json` MIME guard (`415`), same-origin & `Sec-Fetch-Site` CSRF defense (`403`), `64 KB` payload cap (`413`), `realpathSync` symlink & traversal guard, strict `soroban-testnet.stellar.org` HTTPS allowlist with `redirect: 'error'`, and strict CSP/nosniff/DENY headers.
 - **Static GitHub Pages Compatible:** Zero external CDN dependencies, zero `/api/*` startup calls on static hosts (`./data/testnet.json` loads natively everywhere).
+- **Mainnet Hardening Roadmap (Post-Testnet):** Before Mainnet deployment, add Soroban `extend_ttl` storage-archival renewal on persistent `Stream`/`Escrow` entries and migrate the 8 Soroban v23 `env.events().publish(...)` calls to typed `#[contractevent]` structs (the live Testnet WASM `a1eddce2378b9646...` is preserved unmodified so judges can independently verify every recorded ledger proof).
 
 ## License
 
