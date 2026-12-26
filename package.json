@@ -1,0 +1,18 @@
+{
+  "name": "pulsestream-stellar",
+  "version": "1.0.0",
+  "description": "PulseStream Stellar — Continuous Soroban Payroll Streaming, Milestone-Gated Arbiter Escrow & Atomic 10,000-BPS Revenue Splits live on Stellar Testnet (Stellar Hacks: Full Orbit).",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": "^14.2.0"
+  },
+  "scripts": {
+    "start": "node server/index.mjs",
+    "test": "node --test tests/pulsestream.test.mjs",
+    "deploy:testnet": "node scripts/deploy-testnet.mjs"
+  }
+}
