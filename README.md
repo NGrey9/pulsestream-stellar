@@ -4,7 +4,7 @@
 
 Built cleanly from scratch in Rust (`#![no_std]` `soroban-sdk v23.5.3`) + Node.js (`@stellar/stellar-sdk v14`) for **Stellar Hacks: Full Orbit** (MIT License).
 
-> **Multi-Submission Transparency Note (DoraHacks):** `PulseStream Stellar` is 100% freshly authored and architecturally distinct from our separate submission `OrbitVault` (AI-Agent Policy Treasury & x402 Paywall). `PulseStream Stellar` solves global contributor compensation & payment settlement rails via continuous linear ledger-timestamp streams, bitmask milestone escrows with arbiter dispute resolution, and 1-TX multi-recipient revenue splits with zero stroop dust loss.
+> **Scope Note:** `PulseStream Stellar` solves global contributor compensation & payment settlement rails via continuous linear ledger-timestamp streams, bitmask milestone escrows with arbiter dispute resolution, and 1-TX multi-recipient revenue splits with zero stroop dust loss.
 
 ---
 
